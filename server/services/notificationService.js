@@ -1,5 +1,8 @@
 const Issue = require('../models/Issue');
-const { sendEmail } = require('./emailService');
+const emailService = require('./emailService');
+const smsService = require('./smsService');
+
+
 const { buildStatusEmail } = require('../templates/statusEmail');
 const { buildReminderEmail } = require('../templates/reminderEmail');
 const { buildAutoCloseEmail } = require('../templates/autoCloseEmail');
@@ -45,7 +48,7 @@ async function notifyStatusChange(issueId, oldStatus, newStatus, { note } = {}) 
       link,
     });
 
-    await sendEmail({ to: contact.EMAIL, subject, text, html });
+    await emailService.sendEmail({ to: contact.EMAIL, subject, text, html });
     console.log(`[notify] issue ${issueId}: "${oldStatus}" -> "${newStatus}" email sent`);
   } catch (err) {
     console.error(`[notify] issue ${issueId} failed:`, err.message);
@@ -96,7 +99,7 @@ async function notifyVerificationReminder({
       link,
     });
 
-    await sendEmail({ to: reporterEmail, subject, text, html });
+    await emailService.sendEmail({ to: reporterEmail, subject, text, html });
     console.log(`[notify:reminder] Day ${day} reminder sent to ${reporterEmail} for issue ${issueId}`);
   } catch (err) {
     console.error(`[notify:reminder] verification ${verificationId} failed:`, err.message);
@@ -123,11 +126,92 @@ async function notifyAutoClose({ issueId, reporterName, reporterEmail, issueTitl
       link,
     });
 
-    await sendEmail({ to: reporterEmail, subject, text, html });
+    await emailService.sendEmail({ to: reporterEmail, subject, text, html });
     console.log(`[notify:autoclose] Auto-close notification sent to ${reporterEmail} for issue ${issueId}`);
   } catch (err) {
     console.error(`[notify:autoclose] issue ${issueId} failed:`, err.message);
   }
 }
 
-module.exports = { notifyStatusChange, notifyVerificationReminder, notifyAutoClose };
+// Sends emergency email notifications to active officers in the affected ward.
+async function notifyEmergencyOfficers({ issueId, title, description, category, wardId }) {
+  try {
+    if (!wardId) {
+      console.log(`[notify:emergency] Issue ${issueId}: no ward ID, skipped`);
+      return;
+    }
+
+    const officers = await Issue.findOfficersToNotify(wardId);
+
+    if (!officers.length) {
+      console.log(`[notify:emergency] Issue ${issueId}: no active officers found`);
+      return;
+    }
+
+    const results = await Promise.allSettled(
+      officers
+        .filter((officer) => officer.EMAIL)
+        .map((officer) =>
+          emailService.sendEmail({
+            to: officer.EMAIL,
+            subject: `URGENT: Emergency Report #${issueId}`,
+            text: `
+Dear ${officer.FULL_NAME},
+
+An emergency issue has been reported in your ward.
+
+Issue ID: ${issueId}
+Title: ${title}
+Category: ${category}
+Description: ${description}
+
+Please review and respond as soon as possible.
+
+Urban Eye Emergency Notification
+            `.trim(),
+          })
+        )
+    );
+// Send optional SMS notifications to officers with mobile numbers
+const smsResults = await Promise.allSettled(
+  officers
+    .filter((officer) => officer.MOBILE_NUMBER)
+    .map((officer) =>
+      smsService.sendSMS({
+        to: officer.MOBILE_NUMBER,
+        message: `URGENT: Emergency Report #${issueId}. ${title}. Category: ${category}. Please respond immediately.`,
+      })
+    )
+);
+
+const smsSent = smsResults.filter(
+  (result) => result.status === 'fulfilled' && result.value?.success
+).length;
+
+const smsSkipped = smsResults.filter(
+  (result) => result.status === 'fulfilled' && result.value?.skipped
+).length;
+
+const smsFailed = smsResults.length - smsSent - smsSkipped;
+
+console.log(
+  `[notify:emergency] Issue ${issueId}: ${smsSent} SMS sent, ${smsSkipped} skipped, ${smsFailed} failed`
+);
+
+    const sent = results.filter((result) => result.status === 'fulfilled').length;
+    const failed = results.length - sent;
+
+    console.log(
+      `[notify:emergency] Issue ${issueId}: ${sent} email(s) sent, ${failed} failed`
+    );
+  } catch (err) {
+    console.error(`[notify:emergency] Issue ${issueId} failed:`, err.message);
+  }
+}
+
+module.exports = {
+  notifyStatusChange,
+  notifyVerificationReminder,
+  notifyAutoClose,
+  notifyEmergencyOfficers,
+};

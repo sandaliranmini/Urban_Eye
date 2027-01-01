@@ -8,12 +8,19 @@
 
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
+import ReCAPTCHA from 'react-google-recaptcha';
 import WardSelect from './components/WardSelect';
 import ReportIssue from './pages/ReportIssue';
 import IssueList from './pages/IssueList';
 import WardAnnouncements from './components/announcements/WardAnnouncements';
 import AdminAnalyticsDashboard from './components/admin/AdminAnalyticsDashboard';
+import AdminDashboardView from './components/admin/AdminDashboard';
+import VerificationQueue from './components/admin/VerificationQueue';
+import OfficerManagement from './components/admin/OfficerManagement';
+import CouncilWardManagement from './components/admin/CouncilWardManagement';
 import AssignedWardQueue from './components/officer/AssignedWardQueue';
+import OfficerFieldDashboard from './components/officer/OfficerFieldDashboard';
+import axiosInstance from './services/axiosInstance';
 
 // ---------------------------------------------------------------- config
 const API = 'http://localhost:5000/api/auth'; // change for deployment
@@ -22,7 +29,7 @@ const EXPIRED_MSG = 'Your session has expired. Please log in again.';
 
 const ROLE_LABEL = {
   citizen: 'Citizen',
-  field_officer: 'Field Officer',
+  field_officer: 'Officer',
   supervisor: 'Supervisor',
   admin: 'Admin',
 };
@@ -42,7 +49,9 @@ const PAGES = {
   assigned: { label: 'My Assigned Issues', roles: ['field_officer'] },
   issues: { label: 'Ward Issues', roles: ['supervisor', 'admin'] },
   verify: { label: 'Verification Queue', roles: ['supervisor', 'admin'] },
+  officers: { label: 'Officer Management', roles: ['admin'] },
   addOfficer: { label: 'Add Officer', roles: ['admin'] },
+  councils: { label: 'Council & Wards', roles: ['admin'] },
   profile: { label: 'My Profile', roles: ['citizen', 'field_officer', 'supervisor', 'admin'] },
 };
 const canOpen = (role, page) => !!PAGES[page] && PAGES[page].roles.includes(role);
@@ -282,6 +291,9 @@ function LoginCard() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState(null);
+const captchaRef = useRef(null);
+const captchaEnabled = import.meta.env.VITE_RECAPTCHA_ENABLED === 'true';
 
   const submit = async (e) => {
     e.preventDefault();
@@ -290,12 +302,20 @@ function LoginCard() {
       setError(kind === 'citizen' ? 'Enter your email or NIC number and your password.' : 'Enter your email or employee ID and your password.');
       return;
     }
+    if (captchaEnabled && !captchaToken) {
+  setError('Please complete the CAPTCHA verification.');
+  return;
+}
     setBusy(true);
     try {
       const data = await request(kind === 'citizen' ? '/login' : '/officer/login', {
         method: 'POST',
-        body: { identifier: identifier.trim(), password },
-      });
+        body: {
+  identifier: identifier.trim(),
+  password,
+  captchaToken,
+},
+      }); 
       if (!data.user) throw new Error('Unexpected response from the server');
       signIn({ token: data.token, user: data.user });
     } catch (err) {
@@ -342,6 +362,14 @@ function LoginCard() {
         autoComplete="username"
       />
       <PasswordField label="Password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+      {captchaEnabled && (
+  <ReCAPTCHA
+    ref={captchaRef}
+    sitekey={import.meta.env.VITE_RECAPTCHA_SITE_KEY}
+    onChange={(token) => setCaptchaToken(token)}
+    onExpired={() => setCaptchaToken(null)}
+  />
+)}
       <div style={{ textAlign: 'right', marginTop: -8 }}>
         <Link className="link-btn" to="/forgot-password">Forgot password?</Link>
       </div>
@@ -363,6 +391,9 @@ function RegisterCard() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState(null);
+  const captchaRef = useRef(null);
+  const captchaEnabled = import.meta.env.VITE_RECAPTCHA_ENABLED === 'true';
 
   const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
 
@@ -382,6 +413,10 @@ function RegisterCard() {
     ev.preventDefault();
     setError('');
     const e = validate();
+    if (captchaEnabled && !captchaToken) {
+  setError('Please complete the CAPTCHA verification.');
+  return;
+}
     setErrors(e);
     if (Object.keys(e).length) return;
     setBusy(true);
@@ -395,6 +430,7 @@ function RegisterCard() {
           email: f.email.trim() || undefined,
           ward_id: Number(f.ward_id),
           password: f.password,
+          captchaToken,
         },
       });
       setDone(f.email.trim() ? 'email' : 'plain');
@@ -430,7 +466,7 @@ function RegisterCard() {
         <Field label="Full name" value={f.full_name} onChange={set('full_name')} error={errors.full_name} placeholder="As on your NIC" autoComplete="name" />
         <Field label="NIC number" value={f.nic} onChange={set('nic')} error={errors.nic} placeholder="Old or new format" />
         <Field label="Mobile number" value={f.mobile_number} onChange={set('mobile_number')} error={errors.mobile_number} placeholder="07X XXX XXXX" autoComplete="tel" />
-        <Field label="Email (optional)" value={f.email} onChange={set('email')} error={errors.email} placeholder="you@example.com" autoComplete="email" />
+        <Field label="Email" value={f.email} onChange={set('email')} error={errors.email} placeholder="you@example.com" autoComplete="email" />
       </div>
       <WardSelect
         value={f.ward_id}
@@ -441,6 +477,14 @@ function RegisterCard() {
         <PasswordField label="Password" value={f.password} onChange={set('password')} error={errors.password} placeholder="8 to 72 characters" autoComplete="new-password" />
         <PasswordField label="Confirm password" value={f.confirm} onChange={set('confirm')} error={errors.confirm} placeholder="Repeat password" autoComplete="new-password" />
       </div>
+            {captchaEnabled && (
+        <ReCAPTCHA
+          ref={captchaRef}
+          sitekey={import.meta.env.VITE_RECAPTCHA_SITE_KEY}
+          onChange={(token) => setCaptchaToken(token)}
+          onExpired={() => setCaptchaToken(null)}
+        />
+      )}
       <button className="btn" type="submit" disabled={busy}>{busy ? 'Creating account…' : 'Create account'}</button>
       <p className="foot">
         Already registered? <Link className="link-btn" to="/login">Log in</Link>
@@ -454,8 +498,40 @@ function Dashboard({ keys }) {
   const { user, signOut } = useAuth();
   const [page, setPage] = useState('home');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sidebarCounts, setSidebarCounts] = useState({ issues: 0, announcements: 0 });
   const role = user.role;
   const nav = keys && keys.length > 0 ? keys : ['home', 'profile'];
+  const isOfficer = role === 'field_officer' || role === 'supervisor';
+
+  const updateCounts = useCallback(({ issuesCount, announcementsCount }) => {
+    setSidebarCounts((prev) => ({
+      issues: issuesCount !== undefined ? issuesCount : prev.issues,
+      announcements: announcementsCount !== undefined ? announcementsCount : prev.announcements,
+    }));
+  }, []);
+
+  useEffect(() => {
+    if (!isOfficer) return;
+    axiosInstance
+      .get('/issues?limit=100')
+      .then((res) => {
+        const list = res.data?.data || res.data?.issues || res.data || [];
+        if (Array.isArray(list)) {
+          setSidebarCounts((prev) => ({ ...prev, issues: list.length }));
+        }
+      })
+      .catch(() => {});
+
+    axiosInstance
+      .get('/announcements')
+      .then((res) => {
+        const list = res.data?.data || res.data?.announcements || res.data || [];
+        if (Array.isArray(list)) {
+          setSidebarCounts((prev) => ({ ...prev, announcements: list.length }));
+        }
+      })
+      .catch(() => {});
+  }, [isOfficer]);
 
   return (
     <div className="shell">
@@ -480,7 +556,14 @@ function Dashboard({ keys }) {
               </svg>
             )}
           </button>
-          <div className="brand dark"><LogoMark /><span>Urban Eye</span></div>
+          <div
+            className="brand dark"
+            onClick={() => setPage('home')}
+            style={{ cursor: 'pointer', userSelect: 'none' }}
+          >
+            <LogoMark />
+            <span>Urban Eye</span>
+          </div>
         </div>
         <div className="who">
           <RoleBadge role={role} />
@@ -499,27 +582,166 @@ function Dashboard({ keys }) {
       )}
 
       <div className="body">
-        <nav className={`side ${mobileNavOpen ? 'open' : ''}`} aria-label="Main">
-          {nav.map((p) => (
+        {isOfficer ? (
+          <nav className={`side officer-side ${mobileNavOpen ? 'open' : ''}`} aria-label="Field Operations">
+            <div style={{
+              fontSize: '11px',
+              fontWeight: 700,
+              color: '#94A3B8',
+              letterSpacing: '0.05em',
+              textTransform: 'uppercase',
+              padding: '4px 12px 10px 12px',
+            }}>
+              FIELD OPERATIONS
+            </div>
+
+            {/* 1. Dashboard */}
             <button
-              key={p}
-              className={page === p ? 'on' : ''}
-              aria-current={page === p ? 'page' : undefined}
-              onClick={() => {
-                setPage(p);
-                setMobileNavOpen(false);
-              }}
+              className={`officer-side-btn ${page === 'home' ? 'on' : ''}`}
+              onClick={() => { setPage('home'); setMobileNavOpen(false); }}
             >
-              {PAGES[p]?.label || p}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                  <polyline points="9 22 9 12 15 12 15 22"></polyline>
+                </svg>
+                <span>Dashboard</span>
+              </div>
+              {page === 'home' && (
+                <span style={{ width: '6px', height: '6px', background: '#34D399', borderRadius: '50%' }} />
+              )}
             </button>
-          ))}
-        </nav>
-        <main className="content" style={{ maxWidth: ['assigned', 'issues'].includes(page) ? '1200px' : undefined }}>
+
+            {/* 2. Ward Announcements */}
+            <button
+              className={`officer-side-btn ${page === 'announcements' ? 'on' : ''}`}
+              onClick={() => { setPage('announcements'); setMobileNavOpen(false); }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M11 5 6 9H2v6h4l5 4V5z"></path>
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                </svg>
+                <span>Ward Announcements</span>
+              </div>
+              <span style={{
+                background: '#FEF3C7',
+                color: '#D97706',
+                fontSize: '11px',
+                fontWeight: 700,
+                padding: '1px 7px',
+                borderRadius: '9999px',
+              }}>
+                {sidebarCounts.announcements}
+              </span>
+            </button>
+
+            {/* 3. My Assigned Issues */}
+            <button
+              className={`officer-side-btn ${['assigned', 'issues'].includes(page) ? 'on' : ''}`}
+              onClick={() => { setPage(role === 'supervisor' ? 'issues' : 'assigned'); setMobileNavOpen(false); }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 11l3 3L22 4"></path>
+                  <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+                </svg>
+                <span>{role === 'supervisor' ? 'Ward Issues' : 'My Assigned Issues'}</span>
+              </div>
+              <span style={{
+                background: '#F1F5F9',
+                color: '#64748B',
+                fontSize: '11px',
+                fontWeight: 700,
+                padding: '1px 7px',
+                borderRadius: '9999px',
+              }}>
+                {sidebarCounts.issues}
+              </span>
+            </button>
+
+            {/* Additional Supervisor options */}
+            {role === 'supervisor' && (
+              <>
+                <button
+                  className={`officer-side-btn ${page === 'analytics' ? 'on' : ''}`}
+                  onClick={() => { setPage('analytics'); setMobileNavOpen(false); }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="18" y1="20" x2="18" y2="10"></line>
+                      <line x1="12" y1="20" x2="12" y2="4"></line>
+                      <line x1="6" y1="20" x2="6" y2="14"></line>
+                    </svg>
+                    <span>Analytics & Reports</span>
+                  </div>
+                </button>
+                <button
+                  className={`officer-side-btn ${page === 'verify' ? 'on' : ''}`}
+                  onClick={() => { setPage('verify'); setMobileNavOpen(false); }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                    </svg>
+                    <span>Verification Queue</span>
+                  </div>
+                </button>
+              </>
+            )}
+
+            {/* 4. My Profile */}
+            <button
+              className={`officer-side-btn ${page === 'profile' ? 'on' : ''}`}
+              onClick={() => { setPage('profile'); setMobileNavOpen(false); }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <span>My Profile</span>
+              </div>
+            </button>
+          </nav>
+        ) : (
+          <nav className={`side ${mobileNavOpen ? 'open' : ''}`} aria-label="Main">
+            {nav.map((p) => (
+              <button
+                key={p}
+                className={page === p ? 'on' : ''}
+                aria-current={page === p ? 'page' : undefined}
+                onClick={() => {
+                  setPage(p);
+                  setMobileNavOpen(false);
+                }}
+              >
+                {PAGES[p]?.label || p}
+              </button>
+            ))}
+          </nav>
+        )}
+
+        <main
+          className="content"
+          style={{
+            maxWidth: isOfficer || role === 'admin' ? '1280px' : ['assigned', 'issues'].includes(page) ? '1200px' : undefined,
+            width: '100%',
+            padding: isOfficer ? '28px 32px' : (role === 'admin' && page === 'home') ? '32px' : undefined,
+          }}
+        >
           {role === 'citizen' && <VerifyBanner />}
           {page === 'allIssues' ? (
             <IssueList />
           ) : page === 'home' ? (
-            <Home role={role} go={setPage} />
+            isOfficer ? (
+              <OfficerFieldDashboard user={user} onNavigate={setPage} onCountsChange={updateCounts} />
+            ) : role === 'admin' ? (
+              <AdminDashboardView user={user} onNavigate={setPage} />
+            ) : (
+              <Home role={role} go={setPage} />
+            )
           ) : page === 'announcements' ? (
             <WardAnnouncements user={user} canManage={['admin', 'supervisor', 'field_officer'].includes(role)} />
           ) : page === 'analytics' ? (
@@ -528,10 +750,16 @@ function Dashboard({ keys }) {
             <ReportGate go={setPage} defaultWardId={user.ward_id || ''} />
           ) : page === 'profile' ? (
             <Profile />
+          ) : page === 'officers' ? (
+            <OfficerManagement user={user} onNavigate={setPage} />
           ) : page === 'addOfficer' ? (
-            <AddOfficer />
+            <AddOfficer onNavigate={setPage} />
+          ) : page === 'councils' ? (
+            <CouncilWardManagement user={user} onNavigate={setPage} />
           ) : page === 'assigned' || page === 'issues' ? (
             <AssignedWardQueue user={user} onNavigate={setPage} />
+          ) : page === 'verify' ? (
+            <VerificationQueue user={user} onNavigate={setPage} />
           ) : (
             <Placeholder title={PAGES[page]?.label || 'Page'} />
           )}
@@ -582,7 +810,9 @@ const HOME_TILES = {
     ['announcements', 'Ward Announcements', 'Broadcast and manage ward notices.'],
     ['issues', 'Ward issues', 'All open issues across councils.'],
     ['verify', 'Verification queue', 'Closures waiting for verification.'],
+    ['officers', 'Officer Management', 'Browse, filter, edit, and audit municipal officers.'],
     ['addOfficer', 'Add officer', 'Create an officer account.'],
+    ['councils', 'Council & Wards', 'Manage Dompe Pradeshiya Sabha and constituent wards.'],
   ],
 };
 
@@ -605,7 +835,7 @@ function Home({ role, go }) {
 }
 
 // Admin only: POST /officers
-function AddOfficer() {
+function AddOfficer({ onNavigate }) {
   const { authed } = useAuth();
   const empty = { employee_id: '', full_name: '', email: '', password: '', role: 'Field Officer', council_id: '', ward_id: '', department: '' };
   const [f, setF] = useState(empty);
@@ -644,6 +874,7 @@ function AddOfficer() {
           full_name: f.full_name.trim(),
           email: f.email.trim(),
           password: f.password,
+      
           role: f.role,
           council_id: Number(f.council_id),
           ward_id: f.ward_id ? Number(f.ward_id) : undefined,
@@ -661,11 +892,39 @@ function AddOfficer() {
 
   return (
     <form className="form-page" onSubmit={submit} noValidate>
-      <div>
-        <h1>Add officer</h1>
-        <p className="sub">Only administrators can create officer accounts.</p>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
+        <div>
+          <h1>Add officer</h1>
+          <p className="sub">Only administrators can create officer accounts.</p>
+        </div>
+        {onNavigate && (
+          <button
+            type="button"
+            className="btn ghost fit"
+            onClick={() => onNavigate('officers')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+          >
+            ← Back to Officer Directory
+          </button>
+        )}
       </div>
-      <Alert kind="success">{ok}</Alert>
+      {ok && (
+        <Alert kind="success">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+            <span>{ok}</span>
+            {onNavigate && (
+              <button
+                type="button"
+                className="btn fit small"
+                style={{ padding: '4px 10px', fontSize: '12px' }}
+                onClick={() => onNavigate('officers')}
+              >
+                View in Directory →
+              </button>
+            )}
+          </div>
+        </Alert>
+      )}
       <Alert>{error}</Alert>
       <div className="grid2">
         <Field label="Employee ID" value={f.employee_id} onChange={set('employee_id')} error={errors.employee_id} placeholder="e.g. OFF014" />
@@ -1049,7 +1308,15 @@ function Profile() {
           }}
         />
       )}
-      {view === 'password' && <ChangePassword onCancel={() => setView('view')} onSaved={() => done('Password updated')} />}
+      {view === 'password' && (
+        <ChangePassword
+          onCancel={() => setView('view')}
+          onSaved={() => {
+            updateUser({ force_change_password: false });
+            done('Password updated');
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1326,7 +1593,7 @@ export function OfficerDashboard() {
   return <Dashboard keys={keys} />;
 }
 
-export const AdminDashboard = () => <Dashboard keys={['home', 'analytics', 'announcements', 'issues', 'verify', 'addOfficer', 'profile']} />;
+export const AdminDashboard = () => <Dashboard keys={['home', 'analytics', 'announcements', 'issues', 'verify', 'officers', 'addOfficer', 'councils', 'profile']} />;
 
 // ---------------------------------------------------------------- styles
 const CSS = `
@@ -1384,8 +1651,8 @@ button{font-family:inherit}
 .alert.warn{background:#FFFAEB;border-color:#F0D49A;color:#B54708}
 
 .badge{display:inline-block;padding:4px 12px;border-radius:999px;font-size:13px;font-weight:600;background:var(--nav-tint);color:var(--primary)}
-.badge.field_officer{background:#E3F4EC;color:#1B6B49}
-.badge.supervisor{background:#FFF1D6;color:#B54708}
+.badge.field_officer{background:var(--primary);color:#fff}
+.badge.supervisor{background:var(--primary);color:#fff}
 .badge.admin{background:var(--primary);color:#fff}
 
 .shell{min-height:100vh;display:flex;flex-direction:column}
@@ -1396,14 +1663,10 @@ button{font-family:inherit}
 .side button{text-align:left;padding:11px 16px;border:0;border-radius:8px;background:transparent;color:#616060;font-size:15px;cursor:pointer;font-family:inherit;transition:all .15s}
 .side button:hover{background:var(--nav-tint);color:#17324D}
 .side button.on{background:#17324D;color:#FFFFFF;font-weight:700;box-shadow:0px 1px 2px rgba(0,0,0,0.05)}
-.officer-top-nav{display:flex;align-items:center;gap:32px}
-.officer-top-nav .top-nav-link{background:none;border:none;font-size:16px;font-weight:600;color:#888888;cursor:pointer;padding:12px 0;border-bottom:2px solid transparent;font-family:inherit;transition:all .15s}
-.officer-top-nav .top-nav-link:hover{color:#17324D}
-.officer-top-nav .top-nav-link.active{color:#17324D;border-bottom:2px solid #17324D}
-.bell-badge-btn{position:relative;width:40px;height:40px;border-radius:50%;background:#F0F4F8;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .15s}
-.bell-badge-btn:hover{background:#E2E8F0}
-.bell-dot{position:absolute;top:7px;right:7px;width:9px;height:9px;background:#D92D20;border-radius:50%;box-shadow:0 0 0 2px #fff}
-.officer-avatar{width:40px;height:40px;border-radius:50%;background:#17324D;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;letter-spacing:0.5px;box-shadow:0px 1px 2px rgba(0,0,0,0.05)}
+.officer-side-btn{display:flex;align-items:center;justify-content:space-between;width:100%;padding:10px 14px;border:0;border-radius:8px;background:transparent;color:#475569;font-size:14px;font-weight:500;cursor:pointer;font-family:inherit;transition:all .15s}
+.officer-side-btn:hover{background:#F1F5F9;color:#17324D}
+.officer-side-btn.on{background:#17324D;color:#FFFFFF;font-weight:600;box-shadow:0px 1px 2px rgba(0,0,0,0.05)}
+.officer-side-btn.on svg{stroke:#FFFFFF}
 .content{flex:1;padding:40px 48px;max-width:960px}
 .form-page{display:flex;flex-direction:column;gap:24px;max-width:760px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px;margin-top:24px}

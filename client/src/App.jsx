@@ -1,4 +1,6 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
+
 import {
   AuthProvider,
   ProtectedRoute,
@@ -10,11 +12,15 @@ import {
   OfficerDashboard,
   AdminDashboard,
   VerifyEmailPage,
-} from './AuthApp';
+} from './Authapp';
 
-// Placeholder pages (to be built later)
-const IssueDetail = () => <div className="p-8 text-2xl">Issue Detail Page</div>;
-const NotFound = () => <div className="p-8 text-2xl">404: Page Not Found</div>;
+import Landing from './pages/Landing';
+import IssueDetail from './pages/IssueDetail';
+
+
+const NotFound = () => (
+  <div className="p-8 text-2xl">404: Page Not Found</div>
+);
 
 function App() {
   return (
@@ -22,13 +28,13 @@ function App() {
       <AuthProvider>
         <Routes>
           {/* Public routes */}
-          <Route path="/" element={<Navigate to="/login" replace />} />
+          <Route path="/" element={<Landing />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
-          <Route path="/issue/:id" element={<IssueDetail />} />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
+          <Route path="/issue/:id" element={<IssueDetail />} />
 
           {/* Protected routes */}
           <Route
@@ -48,7 +54,7 @@ function App() {
               </ProtectedRoute>
             }
           />
-          <Route path="/verify-email" element={<VerifyEmailPage />} />
+
           <Route
             path="/admin"
             element={
@@ -58,13 +64,11 @@ function App() {
             }
           />
 
+          {/* 404 route */}
           <Route path="*" element={<NotFound />} />
-
-
         </Routes>
       </AuthProvider>
     </BrowserRouter>
-    
   );
 }
 

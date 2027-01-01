@@ -1,4 +1,5 @@
 const express = require('express');
+
 const http = require('http'); 
 const path = require('path');
 const { initSocket } = require('./config/socket');                      
@@ -20,7 +21,8 @@ process.on('uncaughtException', (err) => {
 
 // Middleware
 app.use(helmet({ crossOriginResourcePolicy: false }));
-app.use(cors());
+app.use(cors({ origin: process.env.CLIENT_URL }));
+
 app.use(express.json());
 app.use(morgan('dev'));
 
@@ -31,10 +33,15 @@ app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api/wards', require('./routes/wards'));
 app.use('/api/issues', require('./routes/issueRoutes'));
+app.use('/api/issues', require('./routes/voteRoutes'));
+app.use('/api', require('./routes/commentRoutes'));
 app.use('/api/resolutions', require('./routes/resolutionRoutes'));
 app.use('/api/audit-logs', require('./routes/auditRoutes'));
 app.use('/api/announcements', require('./routes/announcementRoutes'));
+app.use('/api/emergency-alerts', require('./routes/emergencyRoutes'));
 app.use('/api/admin', require('./routes/adminRoutes'));
+app.use('/api/officers', require('./routes/adminRoutes'));
+app.use('/api/public', require('./routes/publicLanding'));
 
 app.get('/api/health', async (req, res) => {
   try {
@@ -42,7 +49,7 @@ app.get('/api/health', async (req, res) => {
     res.json({ status: 'ok', db: 'connected' });
   } catch (err) {
     console.error('Health check error:', err);
-    res.status(500).json({ status: 'error', code: err.code, message: err.message });
+    res.status(500).json({ status: 'error' });
   }
 });
 

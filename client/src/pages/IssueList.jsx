@@ -7,12 +7,13 @@ import { getAllIssues } from '../services/issueService';
 const CATEGORIES = ['Road Hazard', 'Water Drainage', 'Waste Management', 'Street Lighting', 'Other'];
 const STATUSES = ['Open', 'In Progress', 'Resolved', 'Closed', 'Disputed'];
 const SORTS = [
+  { value: 'priority', label: 'Highest priority' },
   { value: 'votes', label: 'Most voted' },
   { value: 'newest', label: 'Newest first' },
   { value: 'oldest', label: 'Oldest first' },
 ];
 const PAGE_SIZE = 9;
-const EMPTY_FILTERS = { search: '', category: '', status: '', ward_id: '', sort: 'votes' };
+const EMPTY_FILTERS = { search: '', category: '', status: '', ward_id: '', sort: 'priority' };
 
 const formatDate = (iso) =>
   new Date(iso).toLocaleDateString('en-GB', {
@@ -61,6 +62,24 @@ function IssueCard({ issue }) {
       )}
       <div className="flex flex-1 flex-col gap-2 p-4">
         <StatusBadge status={issue.STATUS} emergency={!!issue.IS_EMERGENCY} />
+
+        {issue.IS_EMERGENCY ? (
+          <span className="w-fit rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700">
+            Critical Priority
+          </span>
+        ) : issue.CATEGORY === 'Road Hazard' ? (
+          <span className="w-fit rounded-full bg-orange-100 px-3 py-1 text-xs font-semibold text-orange-700">
+            High Priority
+          </span>
+        ) : issue.CATEGORY === 'Water Drainage' || issue.CATEGORY === 'Street Lighting' ? (
+          <span className="w-fit rounded-full bg-yellow-100 px-3 py-1 text-xs font-semibold text-yellow-700">
+            Medium Priority
+          </span>
+        ) : (
+          <span className="w-fit rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">
+            Normal Priority
+          </span>
+        )}
         <h2 className="text-lg font-semibold text-gray-900">{issue.TITLE}</h2>
         <p className="line-clamp-2 text-sm text-gray-600">{issue.DESCRIPTION}</p>
         <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-2 text-xs text-gray-500">
@@ -169,7 +188,7 @@ export default function IssueList() {
         </div>
         <div className="sm:col-span-2 lg:col-span-4">
           {/* choose "None" in this dropdown to show all wards */}
-             <WardSelect value={filters.ward_id} onChange={(id) => setFilter('ward_id', id)} allLabel="All wards" />
+          <WardSelect value={filters.ward_id} onChange={(id) => setFilter('ward_id', id)} allLabel="All wards" />
         </div>
         <div className="flex items-end">
           <button

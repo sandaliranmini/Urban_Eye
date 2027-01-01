@@ -1,9 +1,13 @@
 const Issue = require('../models/Issue');
 const { uploadImage } = require('../services/storageService');
 const { findSimilar } = require('../utils/similarity');
-const { notifyStatusChange } = require('../services/notificationService');
+const {
+  notifyStatusChange,
+  notifyEmergencyOfficers,
+} = require('../services/notificationService');
 const AuditService = require('../services/auditService');
 const { AppError } = require('../middleware/errorMiddleware');
+const { emitEmergencyAlert } = require('../config/socket');
 
 const CATEGORIES = ['Road Hazard', 'Water Drainage', 'Waste Management', 'Street Lighting', 'Other'];
 const STATUSES = ['Open', 'In Progress', 'Resolved', 'Closed', 'Disputed'];
@@ -19,7 +23,7 @@ function parseId(value, label) {
   return Number(value);
 }
 
-exports.createIssue = async (req, res) => {
+ exports.createIssue = async (req, res) => {
   const body = req.body || {};
   const title = String(body.title || '').trim();
   const description = String(body.description || '').trim();
@@ -71,7 +75,34 @@ exports.createIssue = async (req, res) => {
     throw err;
   }
 
-  res.status(201).json({ success: true, data: await Issue.findById(issueId) });
+  const createdIssue = await Issue.findById(issueId);
+
+if (isEmergency) {
+  try {
+    emitEmergencyAlert({
+      issueId,
+      title,
+      description,
+      category,
+      wardId,
+      isEmergency: true,
+    });
+  } catch (err) {
+    console.error('Failed to emit emergency alert:', err.message);
+  }
+
+  // Send email notifications to active officers in the affected ward
+  notifyEmergencyOfficers({
+    issueId,
+    title,
+    description,
+    category,
+    wardId,
+  });
+}
+
+
+res.status(201).json({ success: true, data: createdIssue });
 };
 
 function parseFilters(req) {
@@ -136,8 +167,8 @@ exports.checkDuplicates = async (req, res) => {
   res.json({ success: true, data: matches });
 };
 
-// Card 8: officers move an Open issue to In Progress.
-// Resolved / Closed / Disputed are NOT settable here: they go through the proof-of-work flow.
+// Card 8: move an Open or Disputed issue to In Progress.
+// Resolved / Closed are NOT settable here: they go through the proof-of-work flow.
 exports.updateStatus = async (req, res) => {
   const id = parseId(req.params.id, 'issue id');
   const body = req.body || {};
@@ -145,11 +176,23 @@ exports.updateStatus = async (req, res) => {
 
   const issue = await Issue.findById(id);
   if (!issue) throw new AppError('Issue not found', 404);
-  if (issue.STATUS !== 'Open') {
-    throw new AppError(`Only Open issues can be moved to In Progress (this one is ${issue.STATUS})`, 409);
+  if (!['Open', 'Disputed'].includes(issue.STATUS)) {
+    throw new AppError(`Only Open or Disputed issues can be moved to In Progress (this one is ${issue.STATUS})`, 409);
   }
 
-  await Issue.update(id, { status: 'In Progress' });
+  const updateFields = { status: 'In Progress' };
+  if (issue.STATUS === 'Disputed') {
+    updateFields.resolved_at = null;
+    updateFields.closure_type = null;
+  }
+
+  await Issue.update(id, updateFields);
+
+  const noteText = body.notes
+    ? String(body.notes).slice(0, 500)
+    : issue.STATUS === 'Disputed'
+    ? 'Issue reopened for rework following citizen dispute'
+    : undefined;
 
   // Record in audit log
   await AuditService.logStatusChange({
@@ -158,13 +201,114 @@ exports.updateStatus = async (req, res) => {
     newStatus: 'In Progress',
     user: req.user,
     req,
-    note: body.notes ? String(body.notes).slice(0, 500) : undefined,
+    note: noteText,
   });
 
   // fire and forget: an email problem must never fail the request
   notifyStatusChange(id, issue.STATUS, 'In Progress', {
-    note: body.notes ? String(body.notes).slice(0, 500) : undefined,
+    note: noteText,
   });
 
   res.json({ success: true, data: await Issue.findById(id) });
+};
+
+// Bulk move Open or Disputed issues to In Progress
+// PATCH /api/issues/bulk-status
+// Resolved / Closed are NOT settable in bulk: resolution requires individual photographic proof.
+exports.bulkUpdateStatus = async (req, res) => {
+  const body = req.body || {};
+  const { issue_ids, status, notes } = body;
+
+  if (!Array.isArray(issue_ids) || issue_ids.length === 0) {
+    throw new AppError('issue_ids must be a non-empty array of issue IDs', 400);
+  }
+
+  if (status === 'Resolved' || status === 'Closed') {
+    throw new AppError('Bulk status cannot be set to Resolved or Closed. Resolution requires individual photographic proof upload.', 400);
+  }
+
+  if (status !== 'In Progress') {
+    throw new AppError('Bulk status can only be set to "In Progress"', 400);
+  }
+
+  // Validate IDs are positive integers
+  const cleanIds = [];
+  for (const rawId of issue_ids) {
+    const num = Number(rawId);
+    if (Number.isInteger(num) && num > 0) {
+      cleanIds.push(num);
+    }
+  }
+
+  if (cleanIds.length === 0) {
+    throw new AppError('No valid issue IDs provided', 400);
+  }
+
+  const userWardId = req.user?.ward_id;
+  const isFieldOfficer = req.user?.role === 'field_officer' || req.user?.role === 'officer';
+
+  const updatedIds = [];
+  const skippedIds = [];
+
+  for (const id of cleanIds) {
+    try {
+      const issue = await Issue.findById(id);
+      if (!issue) {
+        skippedIds.push({ id, reason: 'Issue not found' });
+        continue;
+      }
+
+      // Check ward scoping if caller is ward-bound officer
+      if (isFieldOfficer && userWardId && Number(issue.WARD_ID) !== Number(userWardId)) {
+        skippedIds.push({ id, reason: 'Issue does not belong to your assigned ward' });
+        continue;
+      }
+
+      // Allowed transitions: Open or Disputed -> In Progress
+      if (!['Open', 'Disputed'].includes(issue.STATUS)) {
+        skippedIds.push({ id, reason: `Status is ${issue.STATUS}; only Open or Disputed can be moved to In Progress` });
+        continue;
+      }
+
+      const updateFields = { status: 'In Progress' };
+      if (issue.STATUS === 'Disputed') {
+        updateFields.resolved_at = null;
+        updateFields.closure_type = null;
+      }
+
+      await Issue.update(id, updateFields);
+
+      const noteText = notes
+        ? String(notes).slice(0, 500)
+        : issue.STATUS === 'Disputed'
+        ? 'Issue reopened for rework following citizen dispute'
+        : 'Bulk transitioned to In Progress by officer';
+
+      await AuditService.logStatusChange({
+        issueId: id,
+        oldStatus: issue.STATUS,
+        newStatus: 'In Progress',
+        user: req.user,
+        req,
+        note: noteText,
+      }).catch(() => {});
+
+      notifyStatusChange(id, issue.STATUS, 'In Progress', {
+        note: noteText,
+      });
+
+      updatedIds.push(id);
+    } catch (err) {
+      skippedIds.push({ id, reason: err.message });
+    }
+  }
+
+  res.json({
+    success: true,
+    message: `Successfully moved ${updatedIds.length} issue(s) to In Progress`,
+    updated_count: updatedIds.length,
+    updated_ids: updatedIds,
+    skipped_count: skippedIds.length,
+    skipped: skippedIds,
+  });
 };

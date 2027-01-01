@@ -12,6 +12,15 @@ function hashNic(nic) {
     .digest('hex');
 }
 
+function encrypt(text) {
+  const key = Buffer.from(process.env.DATA_KEY || '', 'hex');
+  if (key.length !== 32) throw new Error('DATA_KEY must be 64 hex characters in .env');
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const data = Buffer.concat([c.update(text, 'utf8'), c.final()]);
+  return 'enc:' + Buffer.concat([iv, c.getAuthTag(), data]).toString('base64');
+}
+
 async function seedCitizens() {
   // wards 1 and 2 are Wathurugama and Diyawala (the first wards of Dompe Pradeshiya Sabha)
   const citizens = [
@@ -28,7 +37,7 @@ async function seedCitizens() {
       await db.query(
         `INSERT INTO CITIZEN (WARD_ID, NIC_HASH, FULL_NAME, EMAIL, MOBILE_NUMBER, PASSWORD_HASH)
          VALUES (?, ?, ?, ?, ?, ?)`,
-        [c.ward_id, hashNic(c.nic), c.name, c.email, c.mobile, hash]
+        [c.ward_id, hashNic(c.nic), c.name, c.email, encrypt(c.mobile), hash]
       );
     }
     console.log(`Seeded ${citizens.length} citizens`);
