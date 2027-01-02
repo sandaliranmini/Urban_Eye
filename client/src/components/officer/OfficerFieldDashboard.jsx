@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { io } from 'socket.io-client';
 import axiosInstance from '../../services/axiosInstance';
 import { uploadResolutionProof, updateIssueStatus } from '../../services/issueService';
 import { TaskDetailsOverlayModal } from './AssignedWardQueue';
@@ -311,6 +312,39 @@ export default function OfficerFieldDashboard({ user, onNavigate, onCountsChange
     fetchIssues();
     fetchAnnouncements();
   }, []);
+  // Listen for real-time emergency alerts
+useEffect(() => {
+  let token = '';
+
+  try {
+    const session = JSON.parse(localStorage.getItem('urban_eye_session'));
+    token = session?.token || localStorage.getItem('accessToken') || '';
+  } catch {
+    token = localStorage.getItem('accessToken') || '';
+  }
+
+  if (!token) return;
+
+  const socketUrl =
+    import.meta.env.VITE_SOCKET_URL ||
+    (import.meta.env.VITE_API_URL || 'http://localhost:5000/api')
+      .replace(/\/api\/?$/, '');
+
+  const socket = io(socketUrl, {
+    auth: { token },
+  });
+
+  socket.on('emergency:new', (emergency) => {
+    if (emergency?.isEmergency) {
+      setDismissAlert(false);
+      fetchIssues();
+    }
+  });
+
+  return () => {
+    socket.disconnect();
+  };
+}, []);
 
   // Normalize issues to consistent schema
   const normalizedIssues = useMemo(() => {
@@ -1413,3 +1447,4 @@ const styles = {
     color: '#475569',
   },
 };
+

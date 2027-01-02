@@ -20,6 +20,9 @@ import OfficerManagement from './components/admin/OfficerManagement';
 import CouncilWardManagement from './components/admin/CouncilWardManagement';
 import AssignedWardQueue from './components/officer/AssignedWardQueue';
 import OfficerFieldDashboard from './components/officer/OfficerFieldDashboard';
+import NotificationTemplates from './components/officer/NotificationTemplates';
+import CitizenDashboardView from './components/citizen/CitizenDashboard';
+import MyReports from './components/citizen/MyReports';
 import axiosInstance from './services/axiosInstance';
 
 // ---------------------------------------------------------------- config
@@ -52,9 +55,10 @@ const PAGES = {
   officers: { label: 'Officer Management', roles: ['admin'] },
   addOfficer: { label: 'Add Officer', roles: ['admin'] },
   councils: { label: 'Council & Wards', roles: ['admin'] },
+    notifications: { label: 'Notification Templates', roles: ['field_officer', 'supervisor'] },
   profile: { label: 'My Profile', roles: ['citizen', 'field_officer', 'supervisor', 'admin'] },
 };
-const canOpen = (role, page) => !!PAGES[page] && PAGES[page].roles.includes(role);
+  
 
 // ---------------------------------------------------------------- api + session helpers
 async function request(path, { method = 'GET', body, token } = {}) {
@@ -325,15 +329,6 @@ const captchaEnabled = import.meta.env.VITE_RECAPTCHA_ENABLED === 'true';
     }
   };
 
-  // Update the stored user (and token, if the server sent a new one) after a profile change
-  const updateUser = useCallback((patch, token) => {
-    setSession((prev) => {
-      const s = { token: token || prev.token, user: { ...prev.user, ...patch } };
-      saveSession(s);
-      return s;
-    });
-  }, []);
-
   const switchKind = (k) => {
     setKind(k);
     setIdentifier('');
@@ -496,17 +491,29 @@ function RegisterCard() {
 // ---------------------------------------------------------------- signed-in shell (role-based)
 function Dashboard({ keys }) {
   const { user, signOut } = useAuth();
-  const [page, setPage] = useState('home');
+  const [searchParams] = useSearchParams();
+  const nav = useMemo(() => (keys && keys.length > 0 ? keys : ['home', 'profile']), [keys]);
+  const [page, setPage] = useState(() => {
+    const requested = searchParams.get('tab');
+    return requested && nav.includes(requested) ? requested : 'home';
+  });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [sidebarCounts, setSidebarCounts] = useState({ issues: 0, announcements: 0 });
+  const [sidebarCounts, setSidebarCounts] = useState({
+    issues: 0,
+    announcements: 0,
+    myReports: 0,
+    wardIssues: 0,
+  });
   const role = user.role;
-  const nav = keys && keys.length > 0 ? keys : ['home', 'profile'];
   const isOfficer = role === 'field_officer' || role === 'supervisor';
+  const isCitizen = role === 'citizen';
 
-  const updateCounts = useCallback(({ issuesCount, announcementsCount }) => {
+  const updateCounts = useCallback(({ issuesCount, announcementsCount, myReportsCount, wardIssuesCount }) => {
     setSidebarCounts((prev) => ({
       issues: issuesCount !== undefined ? issuesCount : prev.issues,
       announcements: announcementsCount !== undefined ? announcementsCount : prev.announcements,
+      myReports: myReportsCount !== undefined ? myReportsCount : prev.myReports,
+      wardIssues: wardIssuesCount !== undefined ? wardIssuesCount : prev.wardIssues,
     }));
   }, []);
 
@@ -532,6 +539,47 @@ function Dashboard({ keys }) {
       })
       .catch(() => {});
   }, [isOfficer]);
+
+  useEffect(() => {
+    if (!isCitizen) return;
+    const wardQuery = user?.ward_id ? `?ward_id=${user.ward_id}&limit=100` : '?limit=100';
+    axiosInstance
+      .get(`/issues${wardQuery}`)
+      .then((res) => {
+        const total = res.data?.pagination?.total;
+        const list = res.data?.data || [];
+        setSidebarCounts((prev) => ({
+          ...prev,
+          wardIssues: total !== undefined ? total : (Array.isArray(list) ? list.length : 0),
+        }));
+      })
+      .catch(() => {});
+
+    axiosInstance
+      .get('/issues/my-reports')
+      .then((res) => {
+        const total = res.data?.pagination?.total;
+        const list = res.data?.data || [];
+        setSidebarCounts((prev) => ({
+          ...prev,
+          myReports: total !== undefined ? total : (Array.isArray(list) ? list.length : 0),
+        }));
+      })
+      .catch(() => {});
+
+    const annEndpoint = user?.ward_id
+      ? `/announcements/ward/${user.ward_id}?active_only=1`
+      : '/announcements?active_only=1';
+    axiosInstance
+      .get(annEndpoint)
+      .then((res) => {
+        const list = res.data?.data || res.data?.announcements || [];
+        if (Array.isArray(list)) {
+          setSidebarCounts((prev) => ({ ...prev, announcements: list.length }));
+        }
+      })
+      .catch(() => {});
+  }, [isCitizen, user?.ward_id]);
 
   return (
     <div className="shell">
@@ -662,6 +710,16 @@ function Dashboard({ keys }) {
             </button>
 
             {/* Additional Supervisor options */}
+            {/* 4. Notification Templates */}
+<button
+  className={`officer-side-btn ${page === 'notifications' ? 'on' : ''}`}
+  onClick={() => {
+    setPage('notifications');
+    setMobileNavOpen(false);
+  }}
+>
+  <span>Notification Templates</span>
+</button>
             {role === 'supervisor' && (
               <>
                 <button
@@ -705,6 +763,153 @@ function Dashboard({ keys }) {
               </div>
             </button>
           </nav>
+        ) : isCitizen ? (
+          <nav className={`side officer-side ${mobileNavOpen ? 'open' : ''}`} aria-label="Citizen Portal">
+            <div style={{
+              fontSize: '11px',
+              fontWeight: 700,
+              color: '#94A3B8',
+              letterSpacing: '0.05em',
+              textTransform: 'uppercase',
+              padding: '4px 12px 10px 12px',
+            }}>
+              CITIZEN PORTAL
+            </div>
+
+            {/* 1. Dashboard */}
+            <button
+              className={`officer-side-btn ${page === 'home' ? 'on' : ''}`}
+              aria-current={page === 'home' ? 'page' : undefined}
+              onClick={() => { setPage('home'); setMobileNavOpen(false); }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                  <polyline points="9 22 9 12 15 12 15 22"></polyline>
+                </svg>
+                <span>Dashboard</span>
+              </div>
+              {page === 'home' && (
+                <span style={{ width: '6px', height: '6px', background: '#34D399', borderRadius: '50%' }} />
+              )}
+            </button>
+
+            {/* 2. Ward Announcements */}
+            <button
+              className={`officer-side-btn ${page === 'announcements' ? 'on' : ''}`}
+              aria-current={page === 'announcements' ? 'page' : undefined}
+              onClick={() => { setPage('announcements'); setMobileNavOpen(false); }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M11 5 6 9H2v6h4l5 4V5z"></path>
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                </svg>
+                <span>Ward Announcements</span>
+              </div>
+              <span style={{
+                background: page === 'announcements' ? 'rgba(255,255,255,0.2)' : '#FEF3C7',
+                color: page === 'announcements' ? '#FFFFFF' : '#D97706',
+                fontSize: '11px',
+                fontWeight: 700,
+                padding: '1px 7px',
+                borderRadius: '9999px',
+              }}>
+                {sidebarCounts.announcements}
+              </span>
+            </button>
+
+            {/* 3. Report an Issue */}
+            <button
+              className={`officer-side-btn ${page === 'report' ? 'on' : ''}`}
+              aria-current={page === 'report' ? 'page' : undefined}
+              onClick={() => { setPage('report'); setMobileNavOpen(false); }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="12" y1="8" x2="12" y2="16"></line>
+                  <line x1="8" y1="12" x2="16" y2="12"></line>
+                </svg>
+                <span>Report an Issue</span>
+              </div>
+              {page === 'report' && (
+                <span style={{ width: '6px', height: '6px', background: '#34D399', borderRadius: '50%' }} />
+              )}
+            </button>
+
+            {/* 4. My Reports */}
+            <button
+              className={`officer-side-btn ${page === 'mine' ? 'on' : ''}`}
+              aria-current={page === 'mine' ? 'page' : undefined}
+              onClick={() => { setPage('mine'); setMobileNavOpen(false); }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                  <line x1="16" y1="13" x2="8" y2="13"></line>
+                  <line x1="16" y1="17" x2="8" y2="17"></line>
+                </svg>
+                <span>My Reports</span>
+              </div>
+              <span style={{
+                background: page === 'mine' ? 'rgba(255,255,255,0.2)' : '#F1F5F9',
+                color: page === 'mine' ? '#FFFFFF' : '#64748B',
+                fontSize: '11px',
+                fontWeight: 700,
+                padding: '1px 7px',
+                borderRadius: '9999px',
+              }}>
+                {sidebarCounts.myReports}
+              </span>
+            </button>
+
+            {/* 5. All Ward Issues */}
+            <button
+              className={`officer-side-btn ${page === 'allIssues' ? 'on' : ''}`}
+              aria-current={page === 'allIssues' ? 'page' : undefined}
+              onClick={() => { setPage('allIssues'); setMobileNavOpen(false); }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                  <polyline points="2 17 12 22 22 17"></polyline>
+                  <polyline points="2 12 12 17 22 12"></polyline>
+                </svg>
+                <span>All Ward Issues</span>
+              </div>
+              <span style={{
+                background: page === 'allIssues' ? 'rgba(255,255,255,0.2)' : '#F1F5F9',
+                color: page === 'allIssues' ? '#FFFFFF' : '#64748B',
+                fontSize: '11px',
+                fontWeight: 700,
+                padding: '1px 7px',
+                borderRadius: '9999px',
+              }}>
+                {sidebarCounts.wardIssues}
+              </span>
+            </button>
+
+            {/* 6. My Profile */}
+            <button
+              className={`officer-side-btn ${page === 'profile' ? 'on' : ''}`}
+              aria-current={page === 'profile' ? 'page' : undefined}
+              onClick={() => { setPage('profile'); setMobileNavOpen(false); }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <span>My Profile</span>
+              </div>
+              {page === 'profile' && (
+                <span style={{ width: '6px', height: '6px', background: '#34D399', borderRadius: '50%' }} />
+              )}
+            </button>
+          </nav>
         ) : (
           <nav className={`side ${mobileNavOpen ? 'open' : ''}`} aria-label="Main">
             {nav.map((p) => (
@@ -726,55 +931,81 @@ function Dashboard({ keys }) {
         <main
           className="content"
           style={{
-            maxWidth: isOfficer || role === 'admin' ? '1280px' : ['assigned', 'issues'].includes(page) ? '1200px' : undefined,
+            position: 'relative',
+            overflow: 'hidden',
+            maxWidth: '100%',
             width: '100%',
-            padding: isOfficer ? '28px 32px' : (role === 'admin' && page === 'home') ? '32px' : undefined,
+            padding: 0,
           }}
         >
-          {role === 'citizen' && <VerifyBanner />}
-          {page === 'allIssues' ? (
-            <IssueList />
-          ) : page === 'home' ? (
-            isOfficer ? (
-              <OfficerFieldDashboard user={user} onNavigate={setPage} onCountsChange={updateCounts} />
-            ) : role === 'admin' ? (
-              <AdminDashboardView user={user} onNavigate={setPage} />
+          
+          {/* Background image layer*/}
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              backgroundImage: "url('/report-bg.jpeg')",
+              backgroundSize: 'cover',
+              backgroundPosition: 'center',
+              backgroundRepeat: 'no-repeat',
+              opacity: 0.35,
+              pointerEvents: 'none',
+              zIndex: 0,
+            }}
+          />
+          <div
+            style={{
+              position: 'relative',
+              zIndex: 1,
+              padding: isOfficer || isCitizen ? '28px 32px' : (role === 'admin' && page === 'home') ? '32px' : '28px 32px',
+              minHeight: '100%',
+            }}
+          >
+            {isCitizen && <VerifyBanner />}
+            {page === 'allIssues' ? (
+              <IssueList onReport={() => setPage('report')} />
+            ) : page === 'mine' ? (
+              <MyReports onNavigate={setPage} onCountsChange={updateCounts} />
+            ) : page === 'home' ? (
+              isOfficer ? (
+                <OfficerFieldDashboard user={user} onNavigate={setPage} onCountsChange={updateCounts} />
+              ) : role === 'admin' ? (
+                <AdminDashboardView user={user} onNavigate={setPage} />
+              ) : isCitizen ? (
+                <CitizenDashboardView user={user} onNavigate={setPage} onCountsChange={updateCounts} />
+              ) : (
+                <Placeholder title="Dashboard" />
+              )
+            ) : page === 'announcements' ? (
+              <WardAnnouncements user={user} canManage={['admin', 'supervisor', 'field_officer'].includes(role)} />
+            ) : page === 'analytics' ? (
+              <AdminAnalyticsDashboard />
+            ) : page === 'report' ? (
+              <ReportGate go={setPage} defaultWardId={user.ward_id || ''} />
+            ) : page === 'profile' ? (
+              <Profile />
+            ) : page === 'officers' ? (
+              <OfficerManagement user={user} onNavigate={setPage} />
+            ) : page === 'addOfficer' ? (
+              <AddOfficer onNavigate={setPage} />
+            ) : page === 'councils' ? (
+              <CouncilWardManagement user={user} onNavigate={setPage} />
+            ) : page === 'assigned' || page === 'issues' ? (
+              <AssignedWardQueue user={user} onNavigate={setPage} />
+            ) : page === 'verify' ? (
+              <VerificationQueue user={user} onNavigate={setPage} />
+            ) : page === 'notifications' ? (
+              <NotificationTemplates />  
             ) : (
-              <Home role={role} go={setPage} />
-            )
-          ) : page === 'announcements' ? (
-            <WardAnnouncements user={user} canManage={['admin', 'supervisor', 'field_officer'].includes(role)} />
-          ) : page === 'analytics' ? (
-            <AdminAnalyticsDashboard />
-          ) : page === 'report' ? (
-            <ReportGate go={setPage} defaultWardId={user.ward_id || ''} />
-          ) : page === 'profile' ? (
-            <Profile />
-          ) : page === 'officers' ? (
-            <OfficerManagement user={user} onNavigate={setPage} />
-          ) : page === 'addOfficer' ? (
-            <AddOfficer onNavigate={setPage} />
-          ) : page === 'councils' ? (
-            <CouncilWardManagement user={user} onNavigate={setPage} />
-          ) : page === 'assigned' || page === 'issues' ? (
-            <AssignedWardQueue user={user} onNavigate={setPage} />
-          ) : page === 'verify' ? (
-            <VerificationQueue user={user} onNavigate={setPage} />
-          ) : (
-            <Placeholder title={PAGES[page]?.label || 'Page'} />
-          )}
+              <Placeholder title={PAGES[page]?.label || 'Page'} />
+            )}
+          </div>
         </main>
       </div>
     </div>
   );
 }
-
-const Forbidden = () => (
-  <div>
-    <h1>You don't have access to this page</h1>
-    <p className="sub">Your role cannot open it. Ask an administrator if you think this is a mistake.</p>
-  </div>
-);
 
 const Placeholder = ({ title }) => {
   if (title === 'My assigned issues' || title === 'Ward issues') {
@@ -787,52 +1018,6 @@ const Placeholder = ({ title }) => {
     </div>
   );
 };
-
-const HOME_TILES = {
-  citizen: [
-    ['announcements', 'Ward Announcements', 'Official notices, outages, and alerts for your ward.'],
-    ['report', 'Report an issue', 'Tell your council about a problem in your ward.'],
-    ['mine', 'My reports', 'Track the issues you reported.'],
-    ['allIssues', 'All Ward Issues', 'Browse issues reported by your community.'],
-  ],
-  field_officer: [
-    ['assigned', 'My assigned issues', 'Issues assigned to you.'],
-    ['announcements', 'Ward Announcements', 'View and post ward notices.'],
-  ],
-  supervisor: [
-    ['analytics', 'Analytics & Reports', 'View ward performance and export summaries.'],
-    ['announcements', 'Ward Announcements', 'Manage and broadcast bulletins.'],
-    ['issues', 'Ward issues', 'All open issues in your ward.'],
-    ['verify', 'Verification queue', 'Closures waiting for verification.'],
-  ],
-  admin: [
-    ['analytics', 'Analytics Dashboard', 'View municipal KPIs and export data reports.'],
-    ['announcements', 'Ward Announcements', 'Broadcast and manage ward notices.'],
-    ['issues', 'Ward issues', 'All open issues across councils.'],
-    ['verify', 'Verification queue', 'Closures waiting for verification.'],
-    ['officers', 'Officer Management', 'Browse, filter, edit, and audit municipal officers.'],
-    ['addOfficer', 'Add officer', 'Create an officer account.'],
-    ['councils', 'Council & Wards', 'Manage Dompe Pradeshiya Sabha and constituent wards.'],
-  ],
-};
-
-function Home({ role, go }) {
-  const { user } = useAuth();
-  return (
-    <div>
-      <h1>Hello, {user.full_name}</h1>
-      <p className="sub">Signed in as {ROLE_LABEL[role]}.</p>
-      <div className="tiles">
-        {(HOME_TILES[role] || []).map(([key, title, text]) => (
-          <button key={key} className="tile" onClick={() => go(key)}>
-            <strong>{title}</strong>
-            <span>{text}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 // Admin only: POST /officers
 function AddOfficer({ onNavigate }) {
@@ -991,16 +1176,18 @@ function VerifyBanner() {
 
   if (!info || info.email_verified) return null;
   return (
-    <Alert kind="warn">
-      {info.email ? (
-        <>
-          Please verify your email address ({info.email}). You can vote now, but you need a verified email to report issues.
-          <ResendVerification />
-        </>
-      ) : (
-        <>Add an email address in My profile. You need a verified email to report issues.</>
-      )}
-    </Alert>
+    <div style={{ marginBottom: '20px' }}>
+      <Alert kind="warn">
+        {info.email ? (
+          <>
+            Please verify your email address ({info.email}). You can vote now, but you need a verified email to report issues.
+            <ResendVerification />
+          </>
+        ) : (
+          <>Add an email address in My profile. You need a verified email to report issues.</>
+        )}
+      </Alert>
+    </div>
   );
 }
 

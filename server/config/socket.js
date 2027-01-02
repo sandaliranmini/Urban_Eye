@@ -24,10 +24,13 @@ function initSocket(httpServer) {
   });
 
   io.on('connection', (socket) => {
-    const { role, wardId } = socket.user;
+    const { role, ward_id: wardId } = socket.user;
 
-    // Officers/admins get the emergency room; everyone gets their ward room
-    if (role === 'officer' || role === 'admin') socket.join('officers');
+    // Field officers, supervisors and admins receive emergency alerts
+    if (['field_officer', 'supervisor', 'admin'].includes(role)) {
+      socket.join('officers');
+    }
+
     if (wardId) socket.join(`ward:${wardId}`);
 
     console.log(`Socket connected: ${socket.id} (${role})`);

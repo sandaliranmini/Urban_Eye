@@ -94,7 +94,7 @@ function IssueCard({ issue }) {
   );
 }
 
-export default function IssueList() {
+export default function IssueList({ onReport }) {
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [page, setPage] = useState(1);
   const [issues, setIssues] = useState([]);
@@ -139,7 +139,7 @@ export default function IssueList() {
   }, [page, filters.category, filters.status, filters.ward_id, filters.sort, debouncedSearch, reloadKey]);
 
   const hasFilters =
-    filters.search || filters.category || filters.status || filters.ward_id || filters.sort !== 'votes';
+    filters.search || filters.category || filters.status || filters.ward_id || filters.sort !== 'priority';
 
   const selectClass = 'w-full min-h-11 rounded border border-gray-300 bg-white p-2';
 
@@ -147,9 +147,22 @@ export default function IssueList() {
     <main className="mx-auto max-w-6xl p-4">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">Reported issues</h1>
-        <Link to="/report" className="min-h-11 rounded bg-blue-600 px-5 py-2 text-white">
-          Report an issue
-        </Link>
+        {onReport ? (
+          <button
+            type="button"
+            onClick={onReport}
+            className="min-h-11 rounded bg-[#17324D] px-5 py-2 font-semibold text-white transition hover:bg-[#1e4266]"
+          >
+            Report an issue
+          </button>
+        ) : (
+          <Link
+            to="/dashboard?tab=report"
+            className="inline-flex min-h-11 items-center rounded bg-[#17324D] px-5 py-2 font-semibold text-white transition hover:bg-[#1e4266]"
+          >
+            Report an issue
+          </Link>
+        )}
       </div>
 
       {/* Filters */}
